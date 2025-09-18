@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Rust Patch Analyzer</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 20px; }
+    canvas { border: 1px solid black; display: block; margin: 10px 0; }
+    #result { font-size: 18px; font-weight: bold; margin-top: 10px; }
+    label { display: block; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <h2>Rust Patch Analyzer</h2>
+  <input type="file" id="upload" accept="image/*">
+  
+  <label>
+    Minimum cell size (pixels): 
+    <input type="number" id="cellSize" value="10" min="1">
+  </label>
+  
+  <label>
+    Brightness threshold (higher = stricter, lower = detects more):
+    <input type="range" id="threshold" min="100" max="255" value="180" oninput="updateLabel()">
+    <span id="thValue">180</span>
+  </label>
+
+  <button onclick="analyze()">Analyze</button>
+
+  <canvas id="canvas"></canvas>
+  <p id="result"></p>
+
+  <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    let img = new Image();
+    let selection = null;
+
+    document.getElementById('upload').addEventListener('change', function(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(ev) {
+        img.onload = function() {
+          canvas.width = img.width;
+          canvas.height = img.height;
+          ctx.drawImage(img, 0, 0);
+          selection = autoDetectComponent();
+          if (selection) {
+            ctx.strokeStyle = "blue";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(selection.x, selection.y, selection.w, selection.h);
+            alert("Component auto-detected. Now click Analyze.");
+          } else {
+            alert("Could not auto-detect component. Try another image.");
+          }
+        }
+        img.src = ev.target.result;
+      }
+      reader.readAsDataURL(file);
+    });
+
+    function autoDetectComponent() {
+      let imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      let pixels = imgData.data;
+
+      let minX = canvas.width, minY = canvas.height, maxX = 0, maxY = 0;
+
+      for (let y = 0; y < canvas.height; y++) {
+        for (let x = 0; x < canvas.width; x++) {
+          let i = (y * canvas.width + x) * 4;
+          let r = pixels[i], g = pixels[i+1], b = pixels[i+2];
+          let brightness = (r + g + b) / 3;
+
+          // consider pure white or pure black as background
+          let isBackground = (brightness > 240 || brightness < 15);
+
+          if (!isBackground) {
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+
+      if (minX < maxX && minY < maxY) {
+        return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+      }
+      return null;
+    }
+
+    function analyze() {
+      if (!selection) {
+        alert("No component detected. Upload an image first.");
+        return;
+      }
+
+      const minCellSize = parseInt(document.getElementById('cellSize').value);
+      const threshold = parseInt(document.getElementById('threshold').value);
+
+      const gridX = Math.floor(selection.w / minCellSize);
+      const gridY = Math.floor(selection.h / minCellSize);
+
+      const cellWidth = selection.w / gridX;
+      const cellHeight = selection.h / gridY;
+
+      ctx.drawImage(img, 0, 0); // reset original before drawing boxes
+
+      let count = 0;
+      let total = gridX * gridY;
+
+      for (let gx = 0; gx < gridX; gx++) {
+        for (let gy = 0; gy < gridY; gy++) {
+          let x = Math.floor(selection.x + gx * cellWidth);
+          let y = Math.floor(selection.y + gy * cellHeight);
+          let w = Math.ceil(cellWidth);
+          let h = Math.ceil(cellHeight);
+
+          let imgData = ctx.getImageData(x, y, w, h);
+          let pixels = imgData.data;
+          let whiteCount = 0;
+          let totalPixels = pixels.length / 4;
+
+          for (let i = 0; i < pixels.length; i += 4) {
+            let r = pixels[i], g = pixels[i+1], b = pixels[i+2];
+            let brightness = (r + g + b) / 3;
+            if (brightness > threshold) { // use slider value
+              whiteCount++;
+            }
+          }
+
+          if (whiteCount / totalPixels > 0.5) {
+            count++;
+            ctx.strokeStyle = "red";
+          } else {
+            ctx.strokeStyle = "green";
+          }
+          ctx.strokeRect(x, y, w, h);
+        }
+      }
+
+      let percentage = ((count / total) * 100).toFixed(2);
+      document.getElementById('result').innerText =
+        `Rust-affected grids: ${count} / ${total} → ${percentage}%`;
+    }
+
+    function updateLabel() {
+      document.getElementById("thValue").innerText =
+        document.getElementById("threshold").value;
+    }
+  </script>
+</body>
+</html>
+
